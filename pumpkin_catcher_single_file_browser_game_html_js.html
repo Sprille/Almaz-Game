@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pumpkin Catcher — mini‑game</title>
+  <style>
+    :root{
+      /* === QUICK SKIN SWITCHES === */
+      /* Replace any of these URLs with your own */
+      --bg-image: url('https://images.unsplash.com/photo-1500382017468-9049fed747ef?q=80&w=1600&auto=format&fit=crop'); /* Background */
+      --player-sprite: url('https://raw.githubusercontent.com/encharm/Font-Awesome-SVG-PNG/master/black/png/64/user.png'); /* Character sprite placeholder */
+      --basket-sprite: url('https://raw.githubusercontent.com/twitter/twemoji/master/assets/72x72/1f9fa.png'); /* 🧺 basket placeholder */
+      --pumpkin-sprite: url('https://raw.githubusercontent.com/twitter/twemoji/master/assets/72x72/1f383.png'); /* 🎃 pumpkin */
+      --popup-image: url('https://images.unsplash.com/photo-1544551763-7ef0369c5d07?q=80&w=1200&auto=format&fit=crop');
+
+      --game-width: 900px;
+      --game-height: 600px;
+      --ui-font: system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial, sans-serif;
+      --brand:#ff6a00;
+      --ink:#151515;
+      --card:#ffffff;
+      --veil: rgba(0,0,0,.55);
+      --shadow: 0 10px 30px rgba(0,0,0,.25);
+      --radius: 18px;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; background:#0b0b0b; color:#fff; font-family:var(--ui-font); display:grid; place-items:center; padding:16px;
+    }
+    .frame{ width:min(100%, var(--game-width)); aspect-ratio: 3/2; max-height: min(95dvh, var(--game-height)); position:relative; border-radius: var(--radius); overflow:hidden; box-shadow: var(--shadow);}
+    .bg{ position:absolute; inset:0; background-image: var(--bg-image); background-size: cover; background-position:center; filter: saturate(1.05) contrast(1.05);}
+    canvas{ position:absolute; inset:0; width:100%; height:100%;}
+    .hud{ position:absolute; inset:0; pointer-events:none; padding:14px; display:flex; flex-direction:column; gap:12px;}
+    .hud .row{ display:flex; align-items:center; justify-content:space-between; gap:12px;}
+    .pill{ pointer-events:auto; background:rgba(255,255,255,.9); color:#111; border-radius: 999px; padding:8px 14px; font-weight:700; box-shadow: var(--shadow); }
+    .score{ font-size:18px;}
+    .controls{ pointer-events:auto; margin-top:auto; display:flex; gap:8px; align-items:center; justify-content:center;}
+    .btn{ background:rgba(255,255,255,.9); color:#111; border:none; border-radius: 12px; padding:10px 14px; font-weight:700; cursor:pointer; box-shadow: var(--shadow);}
+    .btn:active{ transform: translateY(1px)}
+
+    .legend{ pointer-events:none; align-self:flex-start; background:rgba(0,0,0,.4); border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.35}
+
+    /* Character & item layers (CSS fallback rectangles; real render is in canvas) */
+    .sprite{position:absolute; background-size:contain; background-repeat:no-repeat; background-position:center;}
+
+    /* Popup modal */
+    .modal{ position:absolute; inset:0; display:none; place-items:center; background:var(--veil); padding:16px; }
+    .modal.show{ display:grid; }
+    .card{ width:min(680px, 96%); background:var(--card); color:var(--ink); border-radius: var(--radius); overflow:hidden; box-shadow: var(--shadow)}
+    .card .hero{ height:160px; background-image:var(--popup-image); background-size:cover; background-position:center;}
+    .card .body{ padding:18px; display:grid; gap:14px}
+    .card h2{ margin:0; font-size:22px}
+    .card p{ margin:0; opacity:.8}
+    .field{ display:grid; gap:6px}
+    .field label{ font-weight:600}
+    .field input, .field select{ padding:10px 12px; border-radius:12px; border:1px solid #e5e7eb; font: inherit}
+    .actions{ display:flex; gap:10px; justify-content:flex-end; margin-top:8px}
+    .primary{ background:var(--brand); color:white }
+
+    /* Mobile helpers */
+    @media (max-width:720px){
+      .legend{ display:none }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame" id="gameFrame" aria-label="Pumpkin Catcher game">
+    <div class="bg" id="bg"></div>
+    <canvas id="game"></canvas>
+
+    <div class="hud">
+      <div class="row">
+        <div class="pill score" id="scorePill">🎃 Бал: <b id="score">0</b></div>
+        <button class="btn" id="restartBtn" title="Почати спочатку">↻ Почати спочатку</button>
+      </div>
+      <div class="legend pill">Керування: <b>←/→</b> або <b>A/D</b> • На мобільному — кнопки нижче. Лови гарбузи кошиком!</div>
+      <div class="controls">
+        <button class="btn" id="leftBtn">⬅️</button>
+        <button class="btn" id="rightBtn">➡️</button>
+      </div>
+    </div>
+
+    <!-- Win / Raffle Modal -->
+    <div class="modal" id="winModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="card">
+        <!-- Replace this image in CSS: --popup-image OR swap the div below to an <img> with your own src -->
+        <div class="hero" id="popupHero" title="Місце для вашої промо-картинки"></div>
+        <div class="body">
+          <h2 id="modalTitle">Вітаємо! Ви зібрали 20 гарбузів 🎉</h2>
+          <p>Заповніть контакти нижче, щоб взяти участь у розіграші: <b>1000 грн</b>, <b>500 грн</b>, <b>300 грн</b> та ін.</p>
+          <form id="raffleForm" class="form" autocomplete="on">
+            <div class="field">
+              <label for="name">Імʼя</label>
+              <input id="name" name="name" placeholder="Ваше імʼя" required />
+            </div>
+            <div class="field">
+              <label for="phone">Телефон</label>
+              <input id="phone" name="phone" placeholder="+380…" pattern="[+0-9\s()-]{8,}" required />
+            </div>
+            <div class="field">
+              <label for="contact">Instagram або Email</label>
+              <input id="contact" name="contact" placeholder="@username або name@mail.com" />
+            </div>
+            <div class="actions">
+              <button type="button" class="btn" id="closeModal">Продовжити гру</button>
+              <button class="btn primary" id="sendForm">Надіслати</button>
+            </div>
+          </form>
+          <p style="font-size:12px; opacity:.75">*Натискаючи «Надіслати», ви погоджуєтесь на обробку персональних даних. <span id="submitHint"></span></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/**
+ * Pumpkin Catcher — single-file vanilla JS game
+ * — Replace skins fast via CSS variables at the top (background, character, basket, pumpkin, popup image)
+ * — Or use the JS CONFIG below for precise control (sizes/offsets, speeds, endpoints)
+ */
+
+const CONFIG = {
+  canvasLogical: { w: 900, h: 600 }, // internal logic resolution; canvas scales to frame
+  player: {
+    w: 90, h: 120,
+    speed: 8, // pixels per frame at logical scale
+    spriteScale: 1.0,
+    // basket rectangle relative to player's top-left
+    basketRect: { x: 24, y: 70, w: 50, h: 35 },
+    spriteURL: getCSSUrl('--player-sprite'),
+    basketURL: getCSSUrl('--basket-sprite')
+  },
+  pumpkin: {
+    w: 54, h: 54, fallMin: 3, fallMax: 6, spawnMs: 950, spriteURL: getCSSUrl('--pumpkin-sprite')
+  },
+  backgroundURL: getCSSUrl('--bg-image'),
+  popupImageURL: getCSSUrl('--popup-image'),
+  winScore: 20,
+  spawnAccelEvery: 5, // every N points, spawn faster
+  spawnAccelMs: 90,
+  minSpawnMs: 420,
+  submit: {
+    // Optional endpoint to collect leads (e.g., Google Apps Script/Webhook). Leave blank to only console.log
+    endpoint: '',
+    method: 'POST',
+    // If using Google Forms, adapt to its field names here
+    map: (data) => data, // identity mapping by default
+  }
+};
+
+function getCSSUrl(varName){
+  const v = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  // Extract url('...')
+  const m = v.match(/url\(['\"]?(.*?)['\"]?\)/i);
+  return m ? m[1] : '';
+}
+
+// Canvas setup
+const frame = document.getElementById('gameFrame');
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// Handle high-DPI scaling while keeping logical space
+function resizeCanvas(){
+  const { w, h } = CONFIG.canvasLogical;
+  const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = '100%'; canvas.style.height = '100%';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// Load images
+function loadImage(url){
+  return new Promise((res, rej)=>{ const i=new Image(); i.crossOrigin='anonymous'; i.onload=()=>res(i); i.onerror=rej; i.src=url; });
+}
+
+const assets = { player:null, basket:null, pumpkin:null, bg:null };
+Promise.all([
+  loadImage(CONFIG.player.spriteURL),
+  loadImage(CONFIG.player.basketURL),
+  loadImage(CONFIG.pumpkin.spriteURL),
+  loadImage(CONFIG.backgroundURL)
+]).then(([p,b,pu,bg])=>{
+  assets.player=p; assets.basket=b; assets.pumpkin=pu; assets.bg=bg;
+  startGame();
+}).catch(()=>{
+  // If any image fails, still start with fallback rectangles
+  startGame();
+});
+
+// Game state
+let player, pumpkins, keys, score, running, lastSpawn, spawnMs;
+
+function reset(){
+  const L = CONFIG.canvasLogical;
+  player = {
+    x: L.w/2 - CONFIG.player.w/2,
+    y: L.h - CONFIG.player.h - 10,
+    w: CONFIG.player.w,
+    h: CONFIG.player.h
+  };
+  pumpkins = [];
+  keys = { left:false, right:false };
+  score = 0;
+  running = true;
+  lastSpawn = performance.now();
+  spawnMs = CONFIG.pumpkin.spawnMs;
+  updateScoreUI();
+}
+
+function updateScoreUI(){
+  document.getElementById('score').textContent = score;
+}
+
+function spawnPumpkin(){
+  const L = CONFIG.canvasLogical;
+  const x = Math.random() * (L.w - CONFIG.pumpkin.w);
+  const vy = CONFIG.pumpkin.fallMin + Math.random() * (CONFIG.pumpkin.fallMax - CONFIG.pumpkin.fallMin);
+  pumpkins.push({ x, y:-CONFIG.pumpkin.h, w:CONFIG.pumpkin.w, h:CONFIG.pumpkin.h, vy });
+}
+
+function rectsOverlap(a,b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function basketRect(){
+  const r = CONFIG.player.basketRect;
+  return { x: player.x + r.x, y: player.y + r.y, w: r.w, h: r.h };
+}
+
+function step(dt){
+  // Move player
+  if(keys.left) player.x -= CONFIG.player.speed;
+  if(keys.right) player.x += CONFIG.player.speed;
+  // clamp
+  player.x = Math.max(0, Math.min(CONFIG.canvasLogical.w - player.w, player.x));
+
+  // Spawn pumpkins
+  const now = performance.now();
+  if(now - lastSpawn > spawnMs){
+    lastSpawn = now; spawnPumpkin();
+  }
+
+  // Move pumpkins
+  for(let i=pumpkins.length-1;i>=0;i--){
+    const p = pumpkins[i];
+    p.y += p.vy;
+    if(p.y > CONFIG.canvasLogical.h){ pumpkins.splice(i,1); continue; }
+    // collision
+    if(rectsOverlap(p, basketRect())){
+      pumpkins.splice(i,1);
+      score++;
+      updateScoreUI();
+      // Accelerate spawn a bit every N points
+      if(score % CONFIG.spawnAccelEvery === 0){
+        spawnMs = Math.max(CONFIG.minSpawnMs, spawnMs - CONFIG.spawnAccelMs);
+      }
+      if(score >= CONFIG.winScore){ onWin(); }
+    }
+  }
+}
+
+function draw(){
+  const L = CONFIG.canvasLogical;
+  // Background
+  if(assets.bg){
+    // cover
+    const img = assets.bg;
+    const scale = Math.max(L.w/img.width, L.h/img.height);
+    const w = img.width * scale; const h = img.height * scale;
+    const x = (L.w - w)/2; const y = (L.h - h)/2;
+    ctx.drawImage(img, x, y, w, h);
+  } else {
+    ctx.fillStyle = '#1b1b1b'; ctx.fillRect(0,0,L.w,L.h);
+  }
+
+  // Player
+  if(assets.player){ ctx.drawImage(assets.player, player.x, player.y, player.w, player.h); }
+  else { ctx.fillStyle = '#4ade80'; ctx.fillRect(player.x, player.y, player.w, player.h); }
+
+  // Basket overlay
+  const br = CONFIG.player.basketRect;
+  if(assets.basket){ ctx.drawImage(assets.basket, player.x + br.x, player.y + br.y, br.w, br.h); }
+  else { ctx.fillStyle = '#9ca3af'; ctx.fillRect(player.x + br.x, player.y + br.y, br.w, br.h); }
+
+  // Pumpkins
+  for(const p of pumpkins){
+    if(assets.pumpkin){ ctx.drawImage(assets.pumpkin, p.x, p.y, p.w, p.h); }
+    else { ctx.fillStyle = '#f59e0b'; ctx.fillRect(p.x,p.y,p.w,p.h); }
+  }
+
+  // HUD basket rect (debug)
+  // ctx.strokeStyle = 'rgba(255,255,255,.5)'; const r=basketRect(); ctx.strokeRect(r.x,r.y,r.w,r.h);
+}
+
+function loop(ts){
+  if(running){ step(16); draw(); }
+  requestAnimationFrame(loop);
+}
+
+function startGame(){ reset(); requestAnimationFrame(loop); }
+
+// Win handling: show modal and pause
+const winModal = document.getElementById('winModal');
+function onWin(){ running = false; winModal.classList.add('show'); }
+
+// Controls
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+
+let touchLeft=false, touchRight=false;
+leftBtn.addEventListener('pointerdown', ()=>{ touchLeft=true; keys.left=true; });
+leftBtn.addEventListener('pointerup',   ()=>{ touchLeft=false; keys.left=false; });
+leftBtn.addEventListener('pointerleave',()=>{ touchLeft=false; keys.left=false; });
+rightBtn.addEventListener('pointerdown',()=>{ touchRight=true; keys.right=true; });
+rightBtn.addEventListener('pointerup',  ()=>{ touchRight=false; keys.right=false; });
+rightBtn.addEventListener('pointerleave',()=>{ touchRight=false; keys.right=false; });
+
+window.addEventListener('keydown', (e)=>{
+  if(['ArrowLeft','a','A'].includes(e.key)) keys.left=true;
+  if(['ArrowRight','d','D'].includes(e.key)) keys.right=true;
+});
+window.addEventListener('keyup', (e)=>{
+  if(['ArrowLeft','a','A'].includes(e.key)) keys.left=false;
+  if(['ArrowRight','d','D'].includes(e.key)) keys.right=false;
+});
+
+// Restart
+const restartBtn = document.getElementById('restartBtn');
+restartBtn.addEventListener('click', ()=>{ winModal.classList.remove('show'); reset(); running=true; });
+
+// Modal buttons + form submit
+const closeModal = document.getElementById('closeModal');
+closeModal.addEventListener('click', ()=>{ winModal.classList.remove('show'); running=true; });
+
+const raffleForm = document.getElementById('raffleForm');
+const submitHint = document.getElementById('submitHint');
+
+autoExplainSubmitHint();
+function autoExplainSubmitHint(){
+  submitHint.textContent = CONFIG.submit.endpoint ? `Дані буде відправлено на ваш сервер.` : `Дані виводяться у консоль (налаштуйте endpoint у CONFIG.submit.endpoint).`;
+}
+
+yoHookForm();
+function yoHookForm(){
+  raffleForm.addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(raffleForm).entries());
+    try{
+      if(CONFIG.submit.endpoint){
+        const payload = CONFIG.submit.map({ ...data, score });
+        const res = await fetch(CONFIG.submit.endpoint, { method: CONFIG.submit.method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        if(!res.ok) throw new Error('Submit failed');
+        alert('Дякуємо! Заявку на розіграш відправлено ✅');
+      } else {
+        console.log('[Raffle lead]', { ...data, score, ts: new Date().toISOString() });
+        alert('Дякуємо! Дані збережено локально (див. консоль).');
+      }
+      winModal.classList.remove('show');
+      running = true;
+    }catch(err){
+      console.error(err);
+      alert('На жаль, не вдалося відправити дані. Спробуйте ще раз.');
+    }
+  });
+}
+
+</script>
+</body>
+</html>
